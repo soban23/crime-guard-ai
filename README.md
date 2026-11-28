@@ -1,0 +1,159 @@
+# Crime Guard AI — Video Threat Detection
+
+Upload CCTV-style footage and get back an annotated video plus evidence images of:
+
+- **Armed persons**: person tracking (YOLOv8n + ByteTrack) combined with a custom gun detector
+  (Handgun / Machine_Gun). Once a tracked person is seen with a gun, they stay flagged.
+- **Vehicles and license plates**: custom vehicle detector (bus, car, microbus, motorbike, pickup-van, truck);
+  plates are detected inside each vehicle crop.
+- **Getaway vehicles**: any vehicle overlapping an armed person is marked `GETAWAY`, and its crop and plate are saved.
+
+```
+Browser ──upload──▶ Flask (app.py) ──subprocess──▶ main.py ──▶ outputs/*.mp4 + evidence/*.jpg
+                         ▲                                              │
+                         └──────────── results page ◀───────────────────┘
+```
+
+## MLOps stack
+
+| Concern | Tool | Where |
+|---|---|---|
+| Model / data versioning | **DVC** (remote: DagsHub storage) | `models.dvc`, `.dvc/config` |
+| Reproducible training pipeline | **DVC pipeline** + params | `dvc.yaml`, `params.yaml` |
+| Experiment tracking | **MLflow** (server: DagsHub) | `training/train_gun_detection.py --mlflow_uri ...` |
+| Testing | **pytest** (unit + integration on a sample video) | `tests/` |
+| Linting | **ruff** | `pyproject.toml` |
+| Containerization | **Docker** + Compose (gunicorn, non-root, healthcheck) | `Dockerfile`, `docker-compose.yml` |
+| CI | **GitHub Actions**: lint → tests (+ `dvc pull`) → Docker build + smoke test | `.github/workflows/ci.yml` |
+| Monitoring hook | `/health` endpoint + per-run `*_summary.json` (detections, FPS, codec) | `app.py`, `main.py` |
+
+## Project structure
+
+```
+├── main.py                 # detection pipeline (standalone or called by the web app)
+├── app.py                  # Flask web app: upload → process → results, /health
+├── templates/              # index.html, processing.html, results.html
+├── models.dvc              # DVC pointer to models/ (weights live in DVC remote, not git)
+│   models/                 #   best.pt (gun, YOLOv8s) · vehicle_detection.pt · license_plate.pt · yolov8n.pt (persons)
+├── training/               # gun-model training: script (MLflow-enabled) + Colab/local notebooks
+├── dvc.yaml, params.yaml   # training pipeline: prepare → train → evaluate
+├── tests/                  # pytest; tests/data/sample.mp4 is a 3 s test clip
+├── Dockerfile, docker-compose.yml, .dockerignore
+├── .github/workflows/ci.yml
+├── requirements.txt        # runtime  · requirements-dev.txt (pytest, ruff, dvc) · training/requirements.txt (mlflow)
+└── pyproject.toml          # ruff + pytest config
+```
+
+## Setup (Windows / Linux / macOS)
+
+Requires **Python 3.10–3.13** and git. No GPU needed (CPU runs at about 3–4 FPS on 640×480).
+
+```bash
+git clone <repo-url>
+cd <repo-folder>
+python -m venv venv
+```
+
+| OS | Activate |
+|---|---|
+| Windows PowerShell | `venv\Scripts\Activate.ps1` (if blocked: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`) |
+| Windows cmd | `venv\Scripts\activate.bat` |
+| Linux / macOS | `source venv/bin/activate` |
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu   # NVIDIA GPU: .../whl/cu124
+pip install -r requirements.txt -r requirements-dev.txt
+```
+
+### Get the models (DVC)
+
+```bash
+dvc remote modify origin --local auth basic
+dvc remote modify origin --local user <your-dagshub-username>
+dvc remote modify origin --local password <your-dagshub-token>   # DagsHub → Settings → Tokens
+dvc pull models.dvc
+```
+
+`--local` keeps your credentials in `.dvc/config.local`, which is never committed.
+Always pull `models.dvc` specifically: a plain `dvc pull` also tries to fetch training-pipeline outputs that
+only exist after someone runs training, and it errors on those.
+
+## Run
+
+### Web app
+
+```bash
+python app.py
+```
+
+Open http://127.0.0.1:5000, upload a video, then click **Start Processing** and wait. The page sits on a spinner
+until processing is done; progress is printed in the terminal. The results page shows the annotated video,
+armed-person evidence (first 2 frames per person) and getaway vehicles/plates.
+**Exit & Clear** deletes all uploads, outputs and evidence. `GET /health` returns `{"status": "ok"}` when all 4 models are present.
+
+### Docker
+
+```bash
+dvc pull models.dvc            # models are mounted into the container, not baked into the image
+docker compose up --build      # http://localhost:5000
+```
+
+### Pipeline only (no UI)
+
+```bash
+# Linux/macOS
+INPUT_VIDEO=tests/data/sample.mp4 OUTPUT_VIDEO=out.mp4 EVIDENCE_DIR=evidence python main.py
+# Windows PowerShell
+$env:INPUT_VIDEO="tests\data\sample.mp4"; $env:OUTPUT_VIDEO="out.mp4"; python main.py
+```
+
+This writes `out.mp4`, `out_summary.json` (detection counts, processing FPS, codec) and evidence crops.
+
+### Tests and lint
+
+```bash
+pytest                 # unit tests always run; integration tests run when models/ is present
+ruff check .
+```
+
+## How detection works (`main.py`)
+
+Per frame:
+
+1. **Persons**: `yolov8n.pt` `.track(persist=True, classes=[0], conf=0.5)` gives stable track IDs.
+2. **Guns**: `best.pt` with `conf=0.4`; boxes larger than 10% of the frame or smaller than 100 px² are dropped as false positives.
+3. **Vehicles**: `vehicle_detection.pt` with `conf=0.4`.
+4. **Plates**: `license_plate.pt` runs only on padded vehicle crops; coordinates are mapped back to the full frame.
+5. **Correlation** (IoU):
+   - person ∩ gun > 0.05 → **ARMED**. The track ID is remembered for the rest of the video, and a crop is saved as `person_id{N}_frame{M}.jpg`.
+   - armed person ∩ vehicle > 0.1 → **GETAWAY**. The crop is saved as `getaway_frame{M}_v{K}.jpg`, and the plate inside it as `getaway_plate_frame{M}_v{K}.jpg`.
+6. A HUD overlay is drawn and the frame is written to the output video.
+
+The output is always H.264 MP4 so browsers can play it. If the local OpenCV build can't encode H.264 (common on
+Windows/Linux pip builds), the video is re-encoded with the ffmpeg binary bundled in `imageio-ffmpeg`.
+
+## Training (reference: needs a GPU + dataset)
+
+`models/best.pt` was trained on Google Colab with `training/gun_detection_colab.ipynb` (YOLOv8s, 640px, batch 8,
+70/30 video-level split, Gun_Action_Recognition_Dataset: Handgun / Machine_Gun / No_Gun videos with COCO-style
+`label.json`). The notebook keeps its original outputs as a record of the run. **Don't train on a laptop.**
+
+Reproduce on a GPU machine (dataset at `data/Gun_Action_Recognition_Dataset`):
+
+```bash
+pip install -r training/requirements.txt
+export MLFLOW_TRACKING_URI=https://dagshub.com/<user>/<repo>.mlflow   # + MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD
+dvc repro                      # prepare → train → evaluate, using params.yaml
+dvc metrics show               # training/artifacts/metrics.json (mAP50, mAP50-95, precision, recall)
+```
+
+To promote a better model: copy `training/artifacts/models/gun_detection_best.pt` over `models/best.pt`, then
+run `dvc add models`, `git commit models.dvc` and `dvc push`.
+
+## Team
+
+| Member | Area | Files |
+|---|---|---|
+| Member 1 | Detection pipeline, models + DVC, tests, project setup | `main.py`, `models.dvc`, `.dvc/`, `.dvcignore`, `requirements*.txt`, `tests/conftest.py`, `tests/test_pipeline.py`, `tests/data/`, `README.md`, `.gitignore`, `.gitattributes` |
+| Member 2 | Web app + Docker | `app.py`, `templates/`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `tests/test_app.py` |
+| Member 3 | Training, MLflow, DVC pipeline, CI | `training/`, `dvc.yaml`, `params.yaml`, `.github/workflows/ci.yml`, `pyproject.toml`, `tests/test_training.py` |
