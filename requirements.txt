@@ -1,0 +1,17 @@
+# Python 3.10 - 3.13
+#
+# Install torch FIRST for your platform, then the rest:
+#   CPU only (any OS):  pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#   NVIDIA GPU:         pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+#   macOS:              pip install torch torchvision
+# then:
+#   pip install -r requirements.txt
+#
+# Dev/MLOps tools: requirements-dev.txt   Training extras: training/requirements.txt
+
+ultralytics>=8.4,<8.5
+opencv-python>=4.10
+flask>=3.0
+lap>=0.5          # needed by ultralytics ByteTrack (person tracking)
+numpy>=1.26
+imageio-ffmpeg>=0.5  # bundled ffmpeg: re-encodes output to H.264 so it plays in the browser

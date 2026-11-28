@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+
+# Virtual environments (never commit; rebuild with requirements.txt)
+venv/
+.venv/
+env/
+
+# Runtime data created by the app
+uploads/
+outputs/
+evidence/
+
+# Training (dataset + artifacts are large; tracked/reproduced with DVC)
+/data/
+training/artifacts/
+runs/
+mlruns/
+*.cache
+
+# Model weights are versioned by DVC (models.dvc), not git
+/models
+
+# Team docs (README, CLAUDE, HANDOFF, TEAM_PLAN) are shared privately, never pushed
+*.md
+
+# Secrets / local config
+.env
+
+# OS / editor junk
+.DS_Store
+._*
+__MACOSX/
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.code-workspace
+*.bak
+*.log
