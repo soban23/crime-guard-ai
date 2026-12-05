@@ -39,8 +39,9 @@ def log_validation_to_mlflow(metrics, model_path, tracking_uri, experiment=MLFLO
         return run.info.run_id
 
 
-def extract_and_convert(dataset_root, output_root, frame_skip=5, frame_skip_no_gun=50, train_split=0.8):
-    """Extract frames and convert labels to YOLO format while limiting background frames."""
+def extract_and_convert(dataset_root, output_root, frame_skip=5, frame_skip_no_gun=50, train_split=0.8, seed=None):
+    """Extract frames and convert labels to YOLO format while limiting background frames.
+    seed: if given, seeds `random` before the video shuffle so the train/val split is reproducible."""
     output_root = Path(output_root)
     dataset_root = Path(dataset_root)
 
@@ -55,9 +56,11 @@ def extract_and_convert(dataset_root, output_root, frame_skip=5, frame_skip_no_g
     for category in categories:
         category_path = dataset_root / category
         if category_path.exists():
-            video_folders = [f for f in category_path.iterdir() if f.is_dir()]
+            video_folders = sorted(f for f in category_path.iterdir() if f.is_dir())
             all_videos.extend([(category, vf) for vf in video_folders])
 
+    if seed is not None:
+        random.seed(seed)
     random.shuffle(all_videos)
     split_idx = int(len(all_videos) * train_split)
     train_videos = all_videos[:split_idx]
@@ -254,13 +257,13 @@ def copy_best_model(checkpoint_dir, final_models_dir):
         print(f"   {final_models_dir}/gun_detection_best.pt")
 
 
-def validate_model(model_path):
+def validate_model(model_path, yaml_path):
     print("=" * 60)
     print("VALIDATING MODEL")
     print("=" * 60)
 
     best_model = YOLO(str(model_path))
-    metrics = best_model.val()
+    metrics = best_model.val(data=str(yaml_path))
 
     print("\nValidation Metrics:")
     print(f"\n   mAP50: {metrics.box.map50:.4f}")
@@ -311,6 +314,7 @@ def parse_args():
     parser.add_argument("--frame_skip", type=int, default=5)
     parser.add_argument("--frame_skip_no_gun", type=int, default=50)
     parser.add_argument("--train_split", type=float, default=0.7)
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for the train/val video split")
 
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--img_size", type=int, default=640)
@@ -346,6 +350,7 @@ def main():
             frame_skip=args.frame_skip,
             frame_skip_no_gun=args.frame_skip_no_gun,
             train_split=args.train_split,
+            seed=args.seed,
         )
 
     yaml_path = create_yaml(output_root)
@@ -364,7 +369,7 @@ def main():
 
     if args.val:
         best_model_path = Path(args.final_models_dir) / "gun_detection_best.pt"
-        metrics = validate_model(best_model_path)
+        metrics = validate_model(best_model_path, yaml_path)
         if args.metrics_out:
             Path(args.metrics_out).parent.mkdir(parents=True, exist_ok=True)
             with open(args.metrics_out, "w") as f:

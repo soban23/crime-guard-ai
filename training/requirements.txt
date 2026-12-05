@@ -1,4 +1,4 @@
 # Extra deps for training/ (on top of the root requirements.txt)
 pyyaml>=6.0
 tqdm>=4.66
-mlflow-skinny>=2.10   # tracking client only; `pip install mlflow` if you want the local `mlflow ui`
+mlflow==3.18.0   # full package: Model Registry on sqlite/local stores (mlflow-skinny can't) + `mlflow ui`

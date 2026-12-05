@@ -1,0 +1,10 @@
+# Prometheus scrape config for docker compose: the app service must be reachable as "app" on port 5000.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: crime-guard-ai
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["app:5000"]

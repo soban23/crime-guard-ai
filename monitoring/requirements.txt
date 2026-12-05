@@ -1,0 +1,7 @@
+# Extra deps for monitoring/ (on top of the root requirements.txt). Python 3.10-3.13.
+prometheus_client==0.26.0
+evidently==0.7.23
+# evidently 0.7.23 fails to import with pandas 3.x (pandas.core.dtypes.common.infer_dtype_from_object is gone),
+# and pip check does not catch it. 2.3.3 has wheels for 3.10-3.13 and satisfies mlflow 3.18 (pandas<4).
+pandas==2.3.3
+pyyaml>=6.0
