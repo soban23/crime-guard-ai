@@ -1,0 +1,22 @@
+[project]
+name = "crime-guard-ai"
+version = "1.0.0"
+description = "Video threat detection: armed persons, getaway vehicles and license plates with YOLOv8"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["venv", "training/artifacts", "*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff.lint.isort]
+known-first-party = ["main", "app", "conftest"]
