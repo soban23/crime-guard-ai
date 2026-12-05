@@ -56,3 +56,20 @@ stages:
     metrics:
       - training/artifacts/metrics.json:
           cache: false
+
+  # Optional: needs MLFLOW_TRACKING_URI (+ MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD) in the environment.
+  # Skip it with `dvc repro evaluate`; run it alone with `dvc repro register`.
+  register:
+    cmd: >-
+      python training/register_model.py
+      --model_path ${train.final_models_dir}/gun_detection_best.pt
+      --metrics training/artifacts/metrics.json
+      --name ${mlflow.registered_model_name}
+      --alias ${mlflow.alias}
+      --experiment ${mlflow.experiment}
+    deps:
+      - training/register_model.py
+      - ${train.final_models_dir}/gun_detection_best.pt
+      - training/artifacts/metrics.json
+    params:
+      - mlflow

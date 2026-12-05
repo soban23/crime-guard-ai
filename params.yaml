@@ -15,3 +15,8 @@ train:
   device: "0"            # GPU id; "cpu" to force CPU
   checkpoint_dir: training/artifacts/checkpoints
   final_models_dir: training/artifacts/models
+
+mlflow:
+  experiment: crime-guard-gun-detection
+  registered_model_name: crime-guard-gun-detector
+  alias: production

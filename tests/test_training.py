@@ -1,6 +1,7 @@
 """Tests for training/train_gun_detection.py. These never train a model: they check data preparation,
 config generation and MLflow logging on a tiny synthetic dataset."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -156,6 +157,88 @@ def test_log_validation_to_mlflow(tmp_path, monkeypatch):
     assert run.data.metrics == pytest.approx(metrics)
     assert run.data.params["model_path"] == "models/best.pt"
     assert run.data.tags["stage"] == "validation"
+
+
+_reg_spec = importlib.util.spec_from_file_location("register_model", ROOT / "training" / "register_model.py")
+reg = importlib.util.module_from_spec(_reg_spec)
+_reg_spec.loader.exec_module(reg)
+
+
+def test_register_model_creates_version_and_alias(tmp_path):
+    mlflow = pytest.importorskip("mlflow")
+    from mlflow.tracking import MlflowClient
+
+    uri = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
+    client = MlflowClient(tracking_uri=uri, registry_uri=uri)
+    # keep artifacts inside tmp_path (the sqlite default would be ./mlruns in the working directory)
+    client.create_experiment(reg.DEFAULT_EXPERIMENT, artifact_location=(tmp_path / "artifacts").as_uri())
+
+    model = tmp_path / "best.pt"
+    model.write_bytes(b"fake weights")
+    metrics_file = tmp_path / "metrics.json"
+    metrics_file.write_text(json.dumps({"map50": 0.81, "recall": 0.77, "note": "ignored"}))
+
+    result = reg.register_model(model, uri, name="test-model", alias="production", metrics_path=metrics_file)
+
+    expected_sha = hashlib.sha256(b"fake weights").hexdigest()
+    assert result["version"] == "1"
+    assert result["sha256"] == expected_sha
+    assert result["url"] is None  # not a DagsHub URI
+
+    mv = client.get_model_version("test-model", "1")
+    assert mv.run_id == result["run_id"]
+    # the sqlite store returns int versions here and str elsewhere, so compare as str
+    assert str(client.get_model_version_by_alias("test-model", "production").version) == "1"
+
+    run = client.get_run(result["run_id"])
+    assert run.info.run_name == "register-best"
+    assert run.data.tags["stage"] == "registration"
+    assert run.data.params == {
+        "model_file": "best.pt",
+        "model_size_bytes": str(len(b"fake weights")),
+        "model_sha256": expected_sha,
+    }
+    assert run.data.metrics == pytest.approx({"map50": 0.81, "recall": 0.77})
+
+    # only the single .pt file is uploaded
+    artifacts = [a.path for a in client.list_artifacts(result["run_id"], "model")]
+    assert artifacts == ["model/best.pt"]
+    downloaded = mlflow.artifacts.download_artifacts(f"runs:/{result['run_id']}/model/best.pt", dst_path=str(tmp_path / "dl"))
+    assert hashlib.sha256(open(downloaded, "rb").read()).hexdigest() == expected_sha
+
+    # registering again creates version 2 and moves the alias
+    assert reg.register_model(model, uri, name="test-model", alias="production")["version"] == "2"
+    assert str(client.get_model_version_by_alias("test-model", "production").version) == "2"
+
+
+def test_register_model_missing_file_error(tmp_path):
+    with pytest.raises(reg.RegistrationError, match="python -m dvc pull models.dvc"):
+        reg.register_model(tmp_path / "nope.pt", "sqlite:///unused.db")
+
+
+def test_register_model_requires_tracking_uri(tmp_path):
+    model = tmp_path / "best.pt"
+    model.write_bytes(b"x")
+    with pytest.raises(reg.RegistrationError, match="tracking URI"):
+        reg.register_model(model, "")
+
+
+def test_register_model_cli_exits_with_message(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        reg.main(["--model_path", str(tmp_path / "nope.pt"), "--mlflow_uri", "sqlite:///unused.db"])
+    assert "dvc pull models.dvc" in str(exc.value)
+
+
+def test_register_defaults_match_training_and_params():
+    assert reg.DEFAULT_EXPERIMENT == tgd.MLFLOW_EXPERIMENT
+    params = yaml.safe_load(open(ROOT / "params.yaml"))["mlflow"]
+    assert params == {
+        "experiment": reg.DEFAULT_EXPERIMENT,
+        "registered_model_name": reg.DEFAULT_MODEL_NAME,
+        "alias": reg.DEFAULT_ALIAS,
+    }
+    assert reg.dagshub_model_url("https://dagshub.com/u/r.mlflow", "m", "3") == \
+        "https://dagshub.com/u/r.mlflow/#/models/m/versions/3"
 
 
 def test_cli_help_runs_without_training():
