@@ -67,11 +67,23 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     needs: test
-    if: hashFiles('Dockerfile') != ''
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUSH_IMAGE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
+      # hashFiles() is not allowed in a job-level `if` (GitHub rejects the whole workflow), so check here.
+      # The Dockerfile arrives with the web/Docker branch; until then the remaining steps are skipped.
+      - name: Check for Dockerfile
+        id: dockerfile
+        run: |
+          if [ -f Dockerfile ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::No Dockerfile - skipping image build"; fi
       - uses: docker/setup-buildx-action@v3
+        if: steps.dockerfile.outputs.present == 'true'
       - name: Build image
+        if: steps.dockerfile.outputs.present == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -81,6 +93,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke test container (/health answers)
+        if: steps.dockerfile.outputs.present == 'true'
         run: |
           docker run -d --name app -p 5000:5000 crime-guard-ai:ci
           for i in $(seq 1 30); do
@@ -90,3 +103,23 @@ jobs:
           done
           docker logs app
           exit 1
+
+      # Push to main only: publish the image that just passed the smoke test (no rebuild).
+      - name: Log in to GitHub Container Registry
+        if: steps.dockerfile.outputs.present == 'true' && env.PUSH_IMAGE == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image to ghcr.io (latest + short SHA)
+        if: steps.dockerfile.outputs.present == 'true' && env.PUSH_IMAGE == 'true'
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/crime-guard-ai"
+          short_sha="${GITHUB_SHA::7}"
+          for tag in latest "$short_sha"; do
+            docker tag crime-guard-ai:ci "$image:$tag"
+            docker push "$image:$tag"
+          done
+          echo "Pushed $image:latest and $image:$short_sha" >> "$GITHUB_STEP_SUMMARY"

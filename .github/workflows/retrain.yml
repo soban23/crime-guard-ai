@@ -1,0 +1,157 @@
+# Weekly drift check. When monitoring.retrain_trigger says retraining is needed, this opens (or comments on)
+# a "Retraining needed" issue. It never trains: GitHub runners have no GPU. Retraining runs on Colab
+# (training/gun_detection_colab.ipynb) or `dvc repro` on a GPU machine, then training/register_model.py.
+name: Drift check
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      predictions_path:
+        description: "Prediction log (JSONL) in the repo. Empty: repo variable PREDICTIONS_PATH, else monitoring/sample_predictions.jsonl"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: drift-check
+  cancel-in-progress: false
+
+env:
+  ISSUE_TITLE: "Retraining needed: data drift detected"
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: monitoring/requirements.txt
+
+      - name: Install monitoring dependencies
+        run: pip install -r monitoring/requirements.txt pyyaml
+
+      # Inputs and variables go through env, never straight into the script (no shell injection).
+      - name: Choose predictions file
+        id: input
+        env:
+          INPUT_PATH: ${{ inputs.predictions_path }}
+          VAR_PATH: ${{ vars.PREDICTIONS_PATH }}
+        run: |
+          path="${INPUT_PATH:-${VAR_PATH:-monitoring/sample_predictions.jsonl}}"
+          if [ ! -f "$path" ]; then
+            echo "::warning::Predictions file '$path' not found in the repo; the drift check will report too few rows."
+          fi
+          echo "Using predictions file: $path"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Drift check (Evidently)
+        id: drift
+        continue-on-error: true
+        env:
+          PREDICTIONS: ${{ steps.input.outputs.path }}
+        run: python -m monitoring.drift --current "$PREDICTIONS" --out_dir reports
+
+      # Exit 1 means "retrain"; that is a result, not a failure, so the step itself always succeeds.
+      - name: Retrain trigger
+        id: trigger
+        env:
+          PREDICTIONS: ${{ steps.input.outputs.path }}
+          DRIFT_OUTCOME: ${{ steps.drift.outcome }}
+        run: |
+          set +e
+          python -m monitoring.retrain_trigger --drift reports/drift.json
+          code=$?
+          set -e
+          case "$code" in
+            0) needed=false ;;
+            1) needed=true ;;
+            *) needed=false; echo "::warning::Retrain trigger could not read reports/drift.json (exit $code)." ;;
+          esac
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Drift check"
+            echo "- Predictions file: \`$PREDICTIONS\`"
+            echo "- Drift step outcome: $DRIFT_OUTCOME"
+            echo "- Retraining needed: **$needed**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload drift reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-reports-${{ github.run_id }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Open or update the retraining issue
+        if: steps.trigger.outputs.needed == 'true'
+        uses: actions/github-script@v7
+        env:
+          PREDICTIONS: ${{ steps.input.outputs.path }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const drift = JSON.parse(fs.readFileSync('reports/drift.json', 'utf8'));
+            const retrain = JSON.parse(fs.readFileSync('reports/retrain_needed.json', 'utf8'));
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const features = (drift.drifted_features || []).map((f) => `\`${f}\``).join(', ') || 'none';
+            const share = Number(drift.drift_share ?? 0).toFixed(2);
+
+            const details = [
+              `**Drift share:** ${share} (threshold ${drift.drift_share_threshold})`,
+              `**Drifted features:** ${features}`,
+              `**Reasons:** ${(retrain.reasons || []).join('; ')}`,
+              `**Rows:** ${drift.n_current} current / ${drift.n_reference} reference, error rate ${drift.error_rate}`,
+              `**Predictions file:** \`${process.env.PREDICTIONS}\``,
+              `**Workflow run (drift_report.html in the artifacts):** ${runUrl}`,
+            ].join('\n');
+
+            const body = [
+              details,
+              '',
+              '### How to retrain',
+              'GitHub runners have no GPU, so this workflow does not train. Retrain on a GPU:',
+              '1. Open `training/gun_detection_colab.ipynb` in Colab with a GPU runtime and run it, or run `dvc repro evaluate` on a GPU machine.',
+              '2. Copy the new weights to `models/best.pt`, then `dvc add models` and `dvc push`.',
+              '3. Register the model: `python training/register_model.py` (needs `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`).',
+              '4. Rebuild the reference set from recent real runs: `python -m monitoring.build_reference --source <predictions.jsonl>`.',
+            ].join('\n');
+
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const existing = open.find((i) => !i.pull_request && i.title === process.env.ISSUE_TITLE);
+
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Drift detected again on ${new Date().toISOString().slice(0, 10)}.\n\n${details}`,
+              });
+              core.notice(`Commented on issue #${existing.number}`);
+            } else {
+              const created = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: process.env.ISSUE_TITLE,
+                body,
+              });
+              core.notice(`Opened issue #${created.data.number}`);
+            }
