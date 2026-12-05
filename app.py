@@ -260,12 +260,26 @@ def predict():
     Expects multipart/form-data with a file field named 'video'.
     """
 
+    # 1. Check that the video field exists.
     if "video" not in request.files:
         return jsonify({
             "error": "Missing multipart file field 'video'."
         }), 400
 
-    # Check models before saving the uploaded video.
+    video_file = request.files["video"]
+
+    # 2. Validate filename and extension before checking models.
+    if not video_file.filename:
+        return jsonify({
+            "error": "No video file was provided."
+        }), 400
+
+    if not allowed_file(video_file.filename):
+        return jsonify({
+            "error": "Unsupported format. Upload MP4, AVI, MOV, or MKV."
+        }), 400
+
+    # 3. Check model availability.
     missing = missing_model_files()
 
     if missing:
@@ -276,7 +290,8 @@ def predict():
             )
         }), 503
 
-    saved, error = save_uploaded_video(request.files["video"])
+    # 4. Save the video after validation.
+    saved, error = save_uploaded_video(video_file)
 
     if error:
         return jsonify({
@@ -285,12 +300,10 @@ def predict():
 
     input_path = UPLOAD_DIR / saved["stored_name"]
 
+    # 5. Execute the shared pipeline.
     payload, status_code = execute_pipeline(input_path)
 
-    if status_code != 200:
-        return jsonify(payload), status_code
-
-    return jsonify(payload), 200
+    return jsonify(payload), status_code
 
 
 @app.route("/process", methods=["GET"])
