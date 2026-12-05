@@ -73,7 +73,6 @@ def _evidently_drift(current, reference, drift_share_threshold, html_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         snapshot = report.run(current_data=cur, reference_data=ref)
-    snapshot.save_html(str(html_path))
 
     scores = {}
     for metric in snapshot.dict()["metrics"]:
@@ -87,13 +86,22 @@ def _evidently_drift(current, reference, drift_share_threshold, html_path):
                 "threshold": threshold,
                 "drifted": _feature_drifted(method, score, threshold),
             }
-    return scores
+
+    # The HTML embeds Evidently's bundled JS/fonts, read from the installed package. If that read fails
+    # (e.g. a file briefly locked by a sync client), keep the drift result and write a fallback page.
+    html_error = None
+    try:
+        snapshot.save_html(str(html_path))
+    except OSError as e:
+        html_error = f"{type(e).__name__}: {e}"
+        _write_placeholder_html(html_path, f"HTML report could not be rendered ({html_error}). See drift.json.")
+    return scores, html_error
 
 
-def _write_placeholder_html(path, reason):
+def _write_placeholder_html(path, message):
     path.write_text(
         "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Drift report</title></head>"
-        f"<body><h1>Drift report</h1><p>No drift test was run: {html.escape(reason)}</p></body></html>",
+        f"<body><h1>Drift report</h1><p>{html.escape(message)}</p></body></html>",
         encoding="utf-8",
     )
 
@@ -136,7 +144,7 @@ def run_drift(current_path=None, reference_path=DEFAULT_REFERENCE, out_dir=DEFAU
         )
         _write_placeholder_html(html_path, result["reason"])
     else:
-        scores = _evidently_drift(current, reference, threshold, html_path)
+        scores, html_error = _evidently_drift(current, reference, threshold, html_path)
         drifted = [name for name in DRIFT_FEATURES if scores.get(name, {}).get("drifted")]
         share = len(drifted) / len(DRIFT_FEATURES)
         result.update({
@@ -145,6 +153,8 @@ def run_drift(current_path=None, reference_path=DEFAULT_REFERENCE, out_dir=DEFAU
             "drifted_features": drifted,
             "feature_scores": scores,
         })
+        if html_error:
+            result["html_report_error"] = html_error
 
     json_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
@@ -157,12 +167,14 @@ def parse_args(argv=None):
     parser.add_argument("--out_dir", default=DEFAULT_OUT_DIR, help="Where drift_report.html and drift.json go")
     parser.add_argument("--window", type=int, default=DEFAULT_WINDOW, help="Use only the last N log rows (0 = all)")
     parser.add_argument("--min_rows", type=int, default=None, help="Default: monitoring.min_rows in params.yaml")
+    parser.add_argument("--params", default=str(DEFAULT_PARAMS), help="params.yaml with a monitoring section")
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     args = parse_args(argv)
-    result = run_drift(args.current, args.reference, args.out_dir, args.window, args.min_rows)
+    result = run_drift(args.current, args.reference, args.out_dir, args.window, args.min_rows,
+                       params_path=args.params)
     print(f"Rows          : {result['n_current']} current / {result['n_reference']} reference")
     if "reason" in result:
         print(f"Skipped       : {result['reason']}")

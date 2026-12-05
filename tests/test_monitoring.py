@@ -1,6 +1,8 @@
 """Tests for monitoring/: metrics, prediction log, drift check and retrain trigger. Offline, no models."""
 
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -31,6 +33,29 @@ REFERENCE = ROOT / "monitoring" / "reference" / "reference.csv"
 
 def value(name, **labels):
     return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    """Each test runs in its own temp folder, so relative defaults (logs/, reports/) can never touch the repo
+    or another test. The prediction log env var points inside tmp_path too."""
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("PREDICTION_LOG", str(work / "logs" / "predictions.jsonl"))
+    return work
+
+
+@pytest.fixture
+def sample_log(tmp_path):
+    """Private copy of the committed (synthetic, drifted) sample log."""
+    return Path(shutil.copy(SAMPLE_LOG, tmp_path / "sample_predictions.jsonl"))
+
+
+@pytest.fixture
+def reference_csv(tmp_path):
+    """Private copy of the committed (synthetic) reference set."""
+    return Path(shutil.copy(REFERENCE, tmp_path / "reference.csv"))
 
 
 @pytest.fixture
@@ -185,30 +210,48 @@ def test_drift_same_data_no_drift(tmp_path, params_file):
     assert {"drift_detected", "drift_share", "drifted_features", "n_current", "n_reference"} <= on_disk.keys()
 
 
-def test_drift_shifted_sample_detects_drift(tmp_path, params_file):
-    result = drift.run_drift(SAMPLE_LOG, REFERENCE, out_dir=tmp_path, params_path=params_file)
+def test_drift_shifted_sample_detects_drift(tmp_path, params_file, sample_log, reference_csv):
+    result = drift.run_drift(sample_log, reference_csv, out_dir=tmp_path / "reports", params_path=params_file)
     assert result["drift_detected"] is True
     assert result["drift_share"] >= 0.5
     assert set(result["drifted_features"]) <= set(DRIFT_FEATURES)
     assert result["n_current"] == 20 and result["n_reference"] == 30
 
 
-def test_drift_too_few_rows_is_handled(tmp_path, params_file):
+def test_drift_too_few_rows_is_handled(tmp_path, params_file, reference_csv):
     log = _write_log(tmp_path / "pred.jsonl", build_reference.synthetic_summaries(3, seed=1))
-    result = drift.run_drift(log, REFERENCE, out_dir=tmp_path, params_path=params_file)
+    reports = tmp_path / "reports"
+    result = drift.run_drift(log, reference_csv, out_dir=reports, params_path=params_file)
     assert result["drift_detected"] is False
     assert result["n_current"] == 3
     assert "not enough rows" in result["reason"]
-    assert (tmp_path / "drift_report.html").is_file()
+    assert (reports / "drift_report.html").is_file()
 
-    missing = drift.run_drift(tmp_path / "nope.jsonl", REFERENCE, out_dir=tmp_path, params_path=params_file)
+    missing = drift.run_drift(tmp_path / "nope.jsonl", reference_csv, out_dir=reports, params_path=params_file)
     assert missing["n_current"] == 0 and missing["drift_detected"] is False
 
 
-def test_drift_cli(tmp_path, capsys):
-    drift.main(["--current", str(SAMPLE_LOG), "--reference", str(REFERENCE), "--out_dir", str(tmp_path)])
+def test_drift_cli(tmp_path, capsys, params_file, sample_log, reference_csv):
+    reports = tmp_path / "reports"
+    drift.main(["--current", str(sample_log), "--reference", str(reference_csv), "--out_dir", str(reports),
+                "--params", str(params_file)])
     assert "Drift         : DETECTED" in capsys.readouterr().out
-    assert json.loads((tmp_path / "drift.json").read_text())["drift_detected"] is True
+    assert json.loads((reports / "drift.json").read_text())["drift_detected"] is True
+
+
+def test_html_failure_still_writes_drift_json(tmp_path, params_file, sample_log, reference_csv, monkeypatch):
+    def broken_save_html(self, filename):
+        raise FileNotFoundError("index.js")
+
+    from evidently.core.report import Snapshot
+
+    monkeypatch.setattr(Snapshot, "save_html", broken_save_html)
+    reports = tmp_path / "reports"
+    result = drift.run_drift(sample_log, reference_csv, out_dir=reports, params_path=params_file)
+    assert result["drift_detected"] is True
+    assert "index.js" in result["html_report_error"]
+    assert json.loads((reports / "drift.json").read_text())["drift_detected"] is True
+    assert "HTML report could not be rendered" in (reports / "drift_report.html").read_text()
 
 
 def test_committed_reference_is_marked_synthetic():
@@ -264,12 +307,13 @@ def test_trigger_exit_codes(tmp_path, params_file):
     assert retrain_trigger.run_trigger(tmp_path / "missing.json", params_file) == 2
 
 
-def test_trigger_cli_end_to_end(tmp_path):
-    drift.run_drift(SAMPLE_LOG, REFERENCE, out_dir=tmp_path)
+def test_trigger_cli_end_to_end(tmp_path, params_file, sample_log, reference_csv):
+    reports = tmp_path / "reports"
+    drift.run_drift(sample_log, reference_csv, out_dir=reports, params_path=params_file)
     with pytest.raises(SystemExit) as exc:
-        retrain_trigger.main(["--drift", str(tmp_path / "drift.json")])
+        retrain_trigger.main(["--drift", str(reports / "drift.json"), "--params", str(params_file)])
     assert exc.value.code == 1
-    assert (tmp_path / "retrain_needed.json").is_file()
+    assert (reports / "retrain_needed.json").is_file()
 
 
 def test_params_monitoring_section():

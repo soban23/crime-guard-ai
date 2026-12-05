@@ -24,6 +24,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(crime_app, "OUTPUT_DIR", output_dir)
     monkeypatch.setattr(crime_app, "EVIDENCE_DIR", evidence_dir)
     monkeypatch.setattr(crime_app, "MODEL_DIR", model_dir)
+    # Keep the prediction log out of the repo's logs/ folder.
+    monkeypatch.setenv("PREDICTION_LOG", str(tmp_path / "logs" / "predictions.jsonl"))
 
     crime_app.app.config.update(
         TESTING=True,
@@ -552,3 +554,97 @@ def test_exit_clears_session_and_runtime_files(client, monkeypatch):
     assert list(crime_app.UPLOAD_DIR.iterdir()) == []
     assert list(crime_app.OUTPUT_DIR.iterdir()) == []
     assert list(crime_app.EVIDENCE_DIR.iterdir()) == []
+
+
+# ---------- monitoring (monitoring/ package wired into app.py) ----------
+
+def metric(name, **labels):
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+def post_sample_video(client):
+    return client.post(
+        "/predict",
+        data={"video": (io.BytesIO(b"test video"), "sample.mp4")},
+        content_type="multipart/form-data",
+    )
+
+
+def read_prediction_log():
+    from monitoring.logger import read_predictions
+
+    return read_predictions()
+
+
+def test_metrics_route_on_real_app(client):
+    client.get("/health")
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    assert response.content_type.startswith("text/plain")
+    body = response.get_data(as_text=True)
+    assert "crimeguard_videos_processed_total" in body
+    assert 'crimeguard_detections_total{class="gun"}' in body
+
+
+def test_successful_predict_logs_and_updates_metrics(client, monkeypatch):
+    create_fake_models()
+    monkeypatch.setattr(crime_app.subprocess, "run", fake_successful_pipeline)
+
+    before = {
+        "requests": metric("crimeguard_http_requests_total", endpoint="predict", status="200"),
+        "videos": metric("crimeguard_videos_processed_total"),
+        "frames": metric("crimeguard_frames_processed_total"),
+        "guns": metric("crimeguard_detections_total", **{"class": "gun"}),
+        "armed": metric("crimeguard_armed_person_alerts_total"),
+    }
+
+    response = post_sample_video(client)
+    assert response.status_code == 200
+
+    rows = read_prediction_log()
+    assert len(rows) == 1
+    assert rows[0]["run_id"] == response.json["run_id"]
+    assert rows[0]["status"] == "ok"
+    assert rows[0]["frames_processed"] == 100
+    assert rows[0]["detections"]["gun"] == 1
+
+    assert metric("crimeguard_http_requests_total", endpoint="predict", status="200") == before["requests"] + 1
+    assert metric("crimeguard_videos_processed_total") == before["videos"] + 1
+    assert metric("crimeguard_frames_processed_total") == before["frames"] + 100
+    assert metric("crimeguard_detections_total", **{"class": "gun"}) == before["guns"] + 1
+    assert metric("crimeguard_armed_person_alerts_total") == before["armed"] + 1
+
+
+def test_pipeline_timeout_is_logged_as_failure(client, monkeypatch):
+    create_fake_models()
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="main.py", timeout=3600)
+
+    monkeypatch.setattr(crime_app.subprocess, "run", timeout)
+    failures_before = metric("crimeguard_pipeline_failures_total", status="504")
+    errors_before = metric("crimeguard_http_request_errors_total", endpoint="predict", status="504")
+
+    assert post_sample_video(client).status_code == 504
+
+    rows = read_prediction_log()
+    assert [(r["status"], r["status_code"]) for r in rows] == [("error", 504)]
+    assert metric("crimeguard_pipeline_failures_total", status="504") == failures_before + 1
+    assert metric("crimeguard_http_request_errors_total", endpoint="predict", status="504") == errors_before + 1
+
+
+def test_monitoring_error_does_not_fail_request(client, monkeypatch):
+    create_fake_models()
+    monkeypatch.setattr(crime_app.subprocess, "run", fake_successful_pipeline)
+
+    def broken_log(*args, **kwargs):
+        raise OSError("log volume not writable")
+
+    monkeypatch.setattr(crime_app, "log_prediction", broken_log)
+
+    response = post_sample_video(client)
+    assert response.status_code == 200
+    assert response.json["summary"]["guns_detected"] == 1

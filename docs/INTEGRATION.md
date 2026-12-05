@@ -1,7 +1,8 @@
 # Monitoring integration (app.py, Dockerfile, docker-compose)
 
-The `monitoring/` package is ready to plug into the Flask app. Nothing in `app.py` changes behaviour:
-the additions below only count, time and log what the app already does.
+**Status: done.** The changes below are in `app.py`, `Dockerfile`, `docker-compose.yml`, `.dockerignore` and
+`.env.example`. This page records what was added and why. Nothing in `app.py` changes behaviour: the additions
+only count, time and log what the app already does.
 
 | Piece | What it gives |
 |---|---|
@@ -22,7 +23,12 @@ the `werkzeug` imports. That is the order ruff's isort check expects.
 import time
 
 from monitoring.logger import log_failure, log_prediction
-from monitoring.metrics import record_pipeline_failure, record_summary, register_metrics_route, track_request
+from monitoring.metrics import (
+    record_pipeline_failure,
+    record_summary,
+    register_metrics_route,
+    track_request,
+)
 ```
 
 ### `/metrics` route (right after `app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_SIZE`)
@@ -107,8 +113,8 @@ RUN mkdir -p uploads outputs evidence logs /tmp/Ultralytics \
 
 ## 3. docker-compose.yml
 
-Prometheus scrapes `app:5000` (see `monitoring/prometheus.yml`). Give the existing service the network
-alias `app`, mount a log folder, and add two services:
+Prometheus scrapes `app:5000` (see `monitoring/prometheus.yml`). The app service has the network alias `app`
+and a log folder mount, and there are two more services (excerpt; see `docker-compose.yml`):
 
 ```yaml
 services:
@@ -158,7 +164,8 @@ volumes:
   grafana-data:
 ```
 
-- The Grafana password has to come from `.env`, which is git-ignored. There is no default password.
+- The Grafana password has to come from `.env`, which is git-ignored: `cp .env.example .env` and set
+  `GRAFANA_ADMIN_PASSWORD`. Without it, `docker compose up` stops with an error; there is no default password.
 - The bind-mounted `./logs` has the same Linux ownership caveat as `uploads/`, `outputs/` and `evidence/`:
   the folder must be writable by the container's `appuser`.
 

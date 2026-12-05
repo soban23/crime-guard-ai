@@ -21,25 +21,27 @@ Browser ──upload──▶ Flask (app.py) ──subprocess──▶ main.py �
 | Model / data versioning | **DVC** (remote: DagsHub storage) | `models.dvc`, `.dvc/config` |
 | Reproducible training pipeline | **DVC pipeline** + params | `dvc.yaml`, `params.yaml` |
 | Experiment tracking | **MLflow** (server: DagsHub) | `training/train_gun_detection.py --mlflow_uri ...` |
+| Model registry | **MLflow Model Registry** (`crime-guard-gun-detector@production`) | `training/register_model.py` |
 | Testing | **pytest** (unit + integration on a sample video) | `tests/` |
 | Linting | **ruff** | `pyproject.toml` |
 | Containerization | **Docker** + Compose (gunicorn, non-root, healthcheck) | `Dockerfile`, `docker-compose.yml` |
-| CI | **GitHub Actions**: lint → tests (+ `dvc pull`) → Docker build + smoke test | `.github/workflows/ci.yml` |
-| Monitoring hook | `/health` endpoint + per-run `*_summary.json` (detections, FPS, codec) | `app.py`, `main.py` |
+| CI/CD | **GitHub Actions**: lint → tests (+ `dvc pull`) → Docker build + smoke test → push to ghcr.io (main) | `.github/workflows/ci.yml` |
+| Monitoring | **Prometheus** + **Grafana** (`/metrics`), prediction log, **Evidently** drift check + weekly retrain trigger | `monitoring/`, `.github/workflows/retrain.yml` |
 
 ## Project structure
 
 ```
 ├── main.py                 # detection pipeline (standalone or called by the web app)
-├── app.py                  # Flask web app: upload → process → results, /health
+├── app.py                  # Flask web app: upload → process → results, /health, /metrics
 ├── templates/              # index.html, processing.html, results.html
 ├── models.dvc              # DVC pointer to models/ (weights live in DVC remote, not git)
 │   models/                 #   best.pt (gun, YOLOv8s) · vehicle_detection.pt · license_plate.pt · yolov8n.pt (persons)
-├── training/               # gun-model training: script (MLflow-enabled) + Colab/local notebooks
+├── training/               # gun-model training: script (MLflow-enabled), register_model.py, notebooks
+├── monitoring/             # Prometheus metrics, prediction log, drift check, retrain trigger, Grafana
 ├── dvc.yaml, params.yaml   # training pipeline: prepare → train → evaluate
 ├── tests/                  # pytest; tests/data/sample.mp4 is a 3 s test clip
 ├── Dockerfile, docker-compose.yml, .dockerignore
-├── .github/workflows/ci.yml
+├── .github/workflows/      # ci.yml (lint, tests, Docker, ghcr.io), retrain.yml (weekly drift check)
 ├── requirements.txt        # runtime  · requirements-dev.txt (pytest, ruff, dvc) · training/requirements.txt (mlflow)
 └── pyproject.toml          # ruff + pytest config
 ```
@@ -62,7 +64,7 @@ python -m venv venv
 
 ```bash
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu   # NVIDIA GPU: .../whl/cu124
-pip install -r requirements.txt -r requirements-dev.txt
+pip install -r requirements.txt -r requirements-dev.txt -r monitoring/requirements.txt
 ```
 
 ### Get the models (DVC)
@@ -95,8 +97,15 @@ armed-person evidence (first 2 frames per person) and getaway vehicles/plates.
 
 ```bash
 dvc pull models.dvc            # models are mounted into the container, not baked into the image
-docker compose up --build      # http://localhost:5000
+mkdir -p uploads outputs evidence logs   # PowerShell: mkdir uploads, outputs, evidence, logs
+cp .env.example .env           # then set GRAFANA_ADMIN_PASSWORD (and FLASK_SECRET_KEY) in .env
+docker compose up --build      # app :5000, Prometheus :9090, Grafana :3000
 ```
+
+- **Create the folders before `docker compose up`.** If they don't exist, Docker creates them owned by root
+  and the container user (uid 1000, or your `UID`/`GID`) can't write uploads, outputs, evidence or logs.
+- **"unhealthy" without models is expected.** `/health` returns 503 until all 4 model files are in `models/`,
+  and the container healthcheck reports that as unhealthy. Run `dvc pull models.dvc` to fix it.
 
 ### Pipeline only (no UI)
 
@@ -149,6 +158,38 @@ dvc metrics show               # training/artifacts/metrics.json (mAP50, mAP50-9
 
 To promote a better model: copy `training/artifacts/models/gun_detection_best.pt` over `models/best.pt`, then
 run `dvc add models`, `git commit models.dvc` and `dvc push`.
+
+## MLflow Model Registry
+
+`training/register_model.py` logs a weights file to a new MLflow run (name, size, sha256 and optional metrics)
+and registers it as a new version of `crime-guard-gun-detector`, then moves the `production` alias to it.
+
+```bash
+pip install -r training/requirements.txt
+export MLFLOW_TRACKING_URI=https://dagshub.com/<user>/<repo>.mlflow
+export MLFLOW_TRACKING_USERNAME=<dagshub-username> MLFLOW_TRACKING_PASSWORD=<dagshub-token>
+python training/register_model.py                 # registers models/best.pt
+```
+
+The `register` stage of `dvc.yaml` does the same after training (`dvc repro register`). Skip it with
+`dvc repro evaluate` when no tracking server is configured.
+
+## Monitoring
+
+- **Metrics:** the app exposes `GET /metrics` (Prometheus format): request count, latency and errors per
+  endpoint, videos and frames processed, processing FPS, detections per class, and armed-person / getaway alerts.
+- **Dashboards:** with `docker compose up`, Prometheus (http://localhost:9090) scrapes the app and Grafana
+  (http://localhost:3000, user `admin`, password from `.env`) shows the provisioned **Crime Guard AI** dashboard.
+- **Prediction log:** every processed video adds one JSON line to `logs/predictions.jsonl` (counts and timings
+  only, no frames or file names). The path is set with `PREDICTION_LOG`.
+- **Drift check:** `python -m monitoring.drift --current logs/predictions.jsonl` compares recent runs with
+  `monitoring/reference/reference.csv` (Evidently) and writes `reports/drift_report.html` + `reports/drift.json`.
+  `python -m monitoring.retrain_trigger` exits 1 when `params.yaml` → `monitoring` thresholds say to retrain.
+- **Weekly check:** `.github/workflows/retrain.yml` runs the drift check every Monday and opens or updates a
+  "Retraining needed" issue. Retraining itself runs on a GPU (Colab or `dvc repro`), never on GitHub runners.
+- The committed reference set and `monitoring/sample_predictions.jsonl` are synthetic until real runs replace
+  them (`python -m monitoring.build_reference --source logs/predictions.jsonl`). Wiring details:
+  `docs/INTEGRATION.md`.
 
 ## Team
 
