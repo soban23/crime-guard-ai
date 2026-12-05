@@ -12,9 +12,29 @@ outputs/
 evidence/
 models/
 
+data/
+mlruns/
+training/artifacts/
+runs/
+*.ipynb_checkpoints
+tests/data/
+
 .env
 .env.*
 !.env.example
+
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+HANDOFF.md
+TEAM_PLAN.md
+.claude/
+.codex/
+.gemini/
+.cursor/
+.cursorrules
+.windsurfrules
+.aider*
 
 *.log
 .DS_Store
