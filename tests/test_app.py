@@ -1,6 +1,8 @@
+
 import io
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -48,12 +50,7 @@ def upload_video(client):
 
 def create_fake_models():
     """Create placeholder model files for route tests."""
-    for name in (
-        "best.pt",
-        "vehicle_detection.pt",
-        "license_plate.pt",
-        "yolov8n.pt",
-    ):
+    for name in crime_app.REQUIRED_MODELS:
         (crime_app.MODEL_DIR / name).write_bytes(b"test model")
 
 
@@ -61,8 +58,8 @@ def fake_successful_pipeline(command, **kwargs):
     """Simulate main.py producing its output files."""
     env = kwargs["env"]
 
-    output_path = __import__("pathlib").Path(env["OUTPUT_VIDEO"])
-    evidence_path = __import__("pathlib").Path(env["EVIDENCE_DIR"])
+    output_path = Path(env["OUTPUT_VIDEO"])
+    evidence_path = Path(env["EVIDENCE_DIR"])
 
     output_path.write_bytes(b"fake annotated mp4")
     evidence_path.mkdir(parents=True, exist_ok=True)
@@ -103,14 +100,31 @@ def test_homepage_loads(client):
     assert b"CRIME GUARD" in response.data
 
 
-def test_health_endpoint(client):
+# HEALTH TESTS
+
+def test_health_returns_degraded_when_models_missing(client):
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json["status"] == "degraded"
+    assert response.json["model_files_available"] is False
+    assert len(response.json["missing_models"]) == 4
+    assert "mode" not in response.json
+
+
+def test_health_returns_ok_when_all_models_exist(client):
+    create_fake_models()
+
     response = client.get("/health")
 
     assert response.status_code == 200
     assert response.json["status"] == "ok"
-    assert response.json["model_files_available"] is False
-    assert len(response.json["missing_models"]) == 4
+    assert response.json["model_files_available"] is True
+    assert response.json["missing_models"] == []
+    assert "mode" not in response.json
 
+
+# UPLOAD TESTS
 
 def test_upload_rejects_invalid_extension(client):
     response = client.post(
@@ -151,6 +165,158 @@ def test_upload_accepts_mp4(client):
     assert (crime_app.UPLOAD_DIR / uploaded_video).is_file()
 
 
+# PREDICT API TESTS
+
+def test_predict_rejects_missing_video(client):
+    response = client.post("/predict", data={})
+
+    assert response.status_code == 400
+    assert "error" in response.json
+
+
+def test_predict_rejects_invalid_extension(client):
+    response = client.post(
+        "/predict",
+        data={
+            "video": (
+                io.BytesIO(b"not a video"),
+                "document.txt",
+            )
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    assert "Unsupported format" in response.json["error"]
+
+
+def test_predict_returns_503_when_models_missing(client, monkeypatch):
+    def should_not_run(*args, **kwargs):
+        pytest.fail("Pipeline must not run when models are missing")
+
+    monkeypatch.setattr(crime_app.subprocess, "run", should_not_run)
+
+    response = client.post(
+        "/predict",
+        data={
+            "video": (
+                io.BytesIO(b"test video"),
+                "sample.mp4",
+            )
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 503
+    assert "error" in response.json
+    assert "best.pt" in response.json["error"]
+
+
+def test_predict_returns_successful_json(client, monkeypatch):
+    create_fake_models()
+
+    monkeypatch.setattr(
+        crime_app.subprocess,
+        "run",
+        fake_successful_pipeline,
+    )
+
+    response = client.post(
+        "/predict",
+        data={
+            "video": (
+                io.BytesIO(b"test video"),
+                "sample.mp4",
+            )
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+
+    data = response.json
+
+    assert set(data.keys()) == {
+        "run_id",
+        "summary",
+        "output_video",
+        "evidence",
+    }
+
+    assert data["run_id"]
+    assert data["summary"]["persons_detected"] == 3
+    assert data["summary"]["guns_detected"] == 1
+    assert data["output_video"].startswith("/outputs/")
+    assert len(data["evidence"]) == 1
+    assert data["evidence"][0].startswith("/evidence/")
+
+
+def test_predict_returns_500_when_pipeline_fails(client, monkeypatch):
+    create_fake_models()
+
+    def failed_pipeline(command, **kwargs):
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=1,
+            stdout="",
+            stderr="Simulated pipeline error",
+        )
+
+    monkeypatch.setattr(
+        crime_app.subprocess,
+        "run",
+        failed_pipeline,
+    )
+
+    response = client.post(
+        "/predict",
+        data={
+            "video": (
+                io.BytesIO(b"test video"),
+                "sample.mp4",
+            )
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 500
+    assert "error" in response.json
+    assert "Video analysis failed" in response.json["error"]
+
+
+def test_predict_returns_504_on_timeout(client, monkeypatch):
+    create_fake_models()
+
+    def timeout_pipeline(*args, **kwargs):
+        raise subprocess.TimeoutExpired(
+            cmd=args[0],
+            timeout=3600,
+        )
+
+    monkeypatch.setattr(
+        crime_app.subprocess,
+        "run",
+        timeout_pipeline,
+    )
+
+    response = client.post(
+        "/predict",
+        data={
+            "video": (
+                io.BytesIO(b"test video"),
+                "sample.mp4",
+            )
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 504
+    assert "error" in response.json
+    assert "timed out" in response.json["error"]
+
+
+# BROWSER WORKFLOW TESTS
+
 def test_process_requires_upload(client):
     response = client.get("/process", follow_redirects=True)
 
@@ -164,12 +330,16 @@ def test_run_rejects_missing_models(client, monkeypatch):
     def should_not_run(*args, **kwargs):
         pytest.fail("Pipeline must not run when model files are missing")
 
-    monkeypatch.setattr(crime_app.subprocess, "run", should_not_run)
+    monkeypatch.setattr(
+        crime_app.subprocess,
+        "run",
+        should_not_run,
+    )
 
     response = client.post("/run", follow_redirects=True)
 
     assert response.status_code == 200
-    assert b"AI models are not available" in response.data
+    assert b"Required AI model files are missing" in response.data
 
 
 def test_real_pipeline_analysis_and_results(client, monkeypatch):
@@ -182,7 +352,11 @@ def test_real_pipeline_analysis_and_results(client, monkeypatch):
         calls.append((command, kwargs))
         return fake_successful_pipeline(command, **kwargs)
 
-    monkeypatch.setattr(crime_app.subprocess, "run", fake_pipeline)
+    monkeypatch.setattr(
+        crime_app.subprocess,
+        "run",
+        fake_pipeline,
+    )
 
     response = client.post("/run")
 
@@ -233,7 +407,11 @@ def test_pipeline_failure_does_not_create_results(client, monkeypatch):
             stderr="Simulated pipeline error",
         )
 
-    monkeypatch.setattr(crime_app.subprocess, "run", failed_pipeline)
+    monkeypatch.setattr(
+        crime_app.subprocess,
+        "run",
+        failed_pipeline,
+    )
 
     response = client.post("/run", follow_redirects=True)
 
@@ -249,9 +427,16 @@ def test_pipeline_timeout(client, monkeypatch):
     create_fake_models()
 
     def timeout_pipeline(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd=args[0], timeout=3600)
+        raise subprocess.TimeoutExpired(
+            cmd=args[0],
+            timeout=3600,
+        )
 
-    monkeypatch.setattr(crime_app.subprocess, "run", timeout_pipeline)
+    monkeypatch.setattr(
+        crime_app.subprocess,
+        "run",
+        timeout_pipeline,
+    )
 
     response = client.post("/run", follow_redirects=True)
 
@@ -269,6 +454,7 @@ def test_results_require_completed_analysis(client):
 def test_download_report(client, monkeypatch):
     upload_video(client)
     create_fake_models()
+
     monkeypatch.setattr(
         crime_app.subprocess,
         "run",
@@ -289,6 +475,7 @@ def test_download_report(client, monkeypatch):
 def test_annotated_video_route(client, monkeypatch):
     upload_video(client)
     create_fake_models()
+
     monkeypatch.setattr(
         crime_app.subprocess,
         "run",
@@ -309,6 +496,7 @@ def test_annotated_video_route(client, monkeypatch):
 def test_evidence_route(client, monkeypatch):
     upload_video(client)
     create_fake_models()
+
     monkeypatch.setattr(
         crime_app.subprocess,
         "run",
@@ -320,7 +508,9 @@ def test_evidence_route(client, monkeypatch):
     with client.session_transaction() as session:
         run_id = session["evidence_run_id"]
 
-    response = client.get(f"/evidence/{run_id}/person_frame1.jpg")
+    response = client.get(
+        f"/evidence/{run_id}/person_frame1.jpg"
+    )
 
     assert response.status_code == 200
     assert response.data == b"fake jpg"
@@ -334,6 +524,7 @@ def test_evidence_route_rejects_another_run(client):
 def test_exit_clears_session_and_runtime_files(client, monkeypatch):
     upload_video(client)
     create_fake_models()
+
     monkeypatch.setattr(
         crime_app.subprocess,
         "run",
