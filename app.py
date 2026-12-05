@@ -1,3 +1,4 @@
+
 import json
 import os
 import shutil
@@ -40,7 +41,7 @@ REQUIRED_MODELS = [
 app = Flask(__name__)
 app.secret_key = os.environ.get(
     "FLASK_SECRET_KEY",
-    "development-secret-change-me"
+    "development-secret-change-me",
 )
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_SIZE
 
@@ -143,7 +144,7 @@ def execute_pipeline(input_path):
     except subprocess.TimeoutExpired:
         app.logger.error(
             "Pipeline timed out for run %s.",
-            run_id
+            run_id,
         )
         return {
             "error": "Video analysis timed out."
@@ -152,7 +153,7 @@ def execute_pipeline(input_path):
     except Exception:
         app.logger.exception(
             "Could not execute pipeline for run %s.",
-            run_id
+            run_id,
         )
         return {
             "error": "Could not execute the video-analysis pipeline."
@@ -168,7 +169,7 @@ def execute_pipeline(input_path):
         app.logger.error(
             "Pipeline failed for run %s: %s",
             run_id,
-            error_detail
+            error_detail,
         )
 
         return {
@@ -178,7 +179,7 @@ def execute_pipeline(input_path):
     if not summary_path.is_file() or not output_video_path.is_file():
         app.logger.error(
             "Pipeline run %s did not produce expected output files.",
-            run_id
+            run_id,
         )
 
         return {
@@ -195,7 +196,7 @@ def execute_pipeline(input_path):
     except (json.JSONDecodeError, OSError):
         app.logger.exception(
             "Pipeline run %s generated an invalid summary.",
-            run_id
+            run_id,
         )
 
         return {
@@ -206,7 +207,7 @@ def execute_pipeline(input_path):
         url_for(
             "evidence_file",
             run_id=run_id,
-            filename=image.name
+            filename=image.name,
         )
         for image in sorted(evidence_path.glob("*.jpg"))
     ]
@@ -216,7 +217,7 @@ def execute_pipeline(input_path):
         "summary": summary,
         "output_video": url_for(
             "output_file",
-            filename=output_video_name
+            filename=output_video_name,
         ),
         "evidence": evidence_urls,
     }, 200
@@ -264,6 +265,17 @@ def predict():
             "error": "Missing multipart file field 'video'."
         }), 400
 
+    # Check models before saving the uploaded video.
+    missing = missing_model_files()
+
+    if missing:
+        return jsonify({
+            "error": (
+                "Required AI model files are missing: "
+                + ", ".join(missing)
+            )
+        }), 503
+
     saved, error = save_uploaded_video(request.files["video"])
 
     if error:
@@ -288,7 +300,7 @@ def process():
     if not session.get("uploaded_video"):
         flash(
             "Upload a video before starting analysis.",
-            "error"
+            "error",
         )
         return redirect(url_for("index"))
 
@@ -296,7 +308,7 @@ def process():
         "processing.html",
         filename=session.get(
             "original_filename",
-            "Uploaded video"
+            "Uploaded video",
         ),
     )
 
@@ -310,7 +322,7 @@ def run():
     if not uploaded_video:
         flash(
             "No uploaded video found. Please upload a video first.",
-            "error"
+            "error",
         )
         return redirect(url_for("index"))
 
@@ -321,7 +333,7 @@ def run():
 
         flash(
             "Uploaded video is missing. Please upload it again.",
-            "error"
+            "error",
         )
         return redirect(url_for("index"))
 
@@ -357,7 +369,7 @@ def results():
     if not results_name or not output_video or not evidence_run_id:
         flash(
             "No results available. Run an analysis first.",
-            "error"
+            "error",
         )
         return redirect(url_for("index"))
 
@@ -384,14 +396,14 @@ def results():
     data["mode"] = "REAL PIPELINE RESULTS"
     data["video"] = session.get(
         "original_filename",
-        "Uploaded video"
+        "Uploaded video",
     )
     data["output_video"] = output_video
     data["evidence_images"] = evidence_images
 
     return render_template(
         "results.html",
-        results=data
+        results=data,
     )
 
 
@@ -402,21 +414,30 @@ def output_file(filename):
     return send_from_directory(
         OUTPUT_DIR,
         filename,
-        as_attachment=False
+        as_attachment=False,
     )
 
 
 @app.route("/evidence/<run_id>/<path:filename>", methods=["GET"])
 def evidence_file(run_id, filename):
-    """Serve evidence belonging to the current analysis session."""
+    """Serve evidence belonging to a valid analysis run."""
 
-    if run_id != session.get("evidence_run_id"):
+    # Validate the UUID-style run ID.
+    if (
+        len(run_id) != 32
+        or any(char not in "0123456789abcdef" for char in run_id)
+    ):
+        abort(404)
+
+    evidence_directory = EVIDENCE_DIR / run_id
+
+    if not evidence_directory.is_dir():
         abort(404)
 
     return send_from_directory(
-        EVIDENCE_DIR / run_id,
+        evidence_directory,
         filename,
-        as_attachment=False
+        as_attachment=False,
     )
 
 
@@ -427,7 +448,7 @@ def download(filename):
     return send_from_directory(
         OUTPUT_DIR,
         filename,
-        as_attachment=True
+        as_attachment=True,
     )
 
 
@@ -497,5 +518,5 @@ if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
         port=5000,
-        debug=False
+        debug=False,
     )
