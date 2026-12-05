@@ -11,13 +11,63 @@ services:
 
     environment:
       FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:-change-this-before-deployment}
+      PREDICTION_LOG: /app/logs/predictions.jsonl
 
     volumes:
       - ./uploads:/app/uploads
       - ./outputs:/app/outputs
       - ./evidence:/app/evidence
       - ./models:/app/models:ro
+      - ./logs:/app/logs
+
+    # Prometheus scrapes app:5000 (monitoring/prometheus.yml)
+    networks:
+      default:
+        aliases:
+          - app
 
     restart: unless-stopped
 
     init: true
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: crime-guard-prometheus
+
+    ports:
+      - "9090:9090"
+
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+    depends_on:
+      - crime-guard-ai
+
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: crime-guard-grafana
+
+    ports:
+      - "3000:3000"
+
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env (see .env.example)}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+    depends_on:
+      - prometheus
+
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:

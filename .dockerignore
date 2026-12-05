@@ -2,8 +2,8 @@
 .github
 .venv
 venv
-__pycache__
-*.py[cod]
+**/__pycache__
+**/*.py[cod]
 .pytest_cache
 .ruff_cache
 
@@ -11,6 +11,8 @@ uploads/
 outputs/
 evidence/
 models/
+logs/
+reports/
 
 data/
 mlruns/
@@ -23,18 +25,19 @@ tests/data/
 .env.*
 !.env.example
 
-CLAUDE.md
-AGENTS.md
-GEMINI.md
-HANDOFF.md
-TEAM_PLAN.md
-.claude/
-.codex/
-.gemini/
-.cursor/
-.cursorrules
-.windsurfrules
-.aider*
+# AI-agent files: never in the image, at any depth
+**/CLAUDE.md
+**/AGENTS.md
+**/GEMINI.md
+**/HANDOFF.md
+**/TEAM_PLAN.md
+**/.claude/
+**/.codex/
+**/.gemini/
+**/.cursor/
+**/.cursorrules
+**/.windsurfrules
+**/.aider*
 
 *.log
 .DS_Store

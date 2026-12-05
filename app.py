@@ -1,9 +1,9 @@
-
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -21,6 +21,14 @@ from flask import (
 )
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
+
+from monitoring.logger import log_failure, log_prediction
+from monitoring.metrics import (
+    record_pipeline_failure,
+    record_summary,
+    register_metrics_route,
+    track_request,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = BASE_DIR / "uploads"
@@ -44,6 +52,8 @@ app.secret_key = os.environ.get(
     "development-secret-change-me",
 )
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_SIZE
+
+register_metrics_route(app)
 
 for directory in (UPLOAD_DIR, OUTPUT_DIR, EVIDENCE_DIR):
     directory.mkdir(parents=True, exist_ok=True)
@@ -95,7 +105,7 @@ def missing_model_files():
     ]
 
 
-def execute_pipeline(input_path):
+def _execute_pipeline(input_path):
     """
     Execute the video-analysis pipeline.
 
@@ -223,6 +233,35 @@ def execute_pipeline(input_path):
     }, 200
 
 
+def execute_pipeline(input_path):
+    """
+    Run the pipeline, then update metrics and the prediction log.
+
+    Monitoring never breaks a request: its errors are only logged.
+    """
+    start = time.perf_counter()
+    payload, status_code = _execute_pipeline(input_path)
+    latency = time.perf_counter() - start
+
+    try:
+        if status_code == 200:
+            evidence = [Path(url).name for url in payload["evidence"]]
+            record_summary(payload["summary"], latency, evidence)
+            log_prediction(
+                payload["summary"],
+                payload["run_id"],
+                latency,
+                evidence,
+            )
+        else:
+            record_pipeline_failure(status_code)
+            log_failure(status_code, latency)
+    except Exception:
+        app.logger.exception("Monitoring update failed.")
+
+    return payload, status_code
+
+
 @app.route("/", methods=["GET"])
 def index():
     return render_template("index.html")
@@ -253,6 +292,7 @@ def upload():
 
 
 @app.route("/predict", methods=["POST"])
+@track_request("predict")
 def predict():
     """
     API endpoint for video analysis.
@@ -327,6 +367,7 @@ def process():
 
 
 @app.route("/run", methods=["POST"])
+@track_request("run")
 def run():
     """Run the shared pipeline helper for the browser workflow."""
 

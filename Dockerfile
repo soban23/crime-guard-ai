@@ -25,11 +25,15 @@ COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY monitoring/requirements.txt monitoring/requirements.txt
+
+RUN pip install --no-cache-dir -r monitoring/requirements.txt
+
 RUN pip install --no-cache-dir gunicorn
 
 COPY . .
 
-RUN mkdir -p uploads outputs evidence /tmp/Ultralytics \
+RUN mkdir -p uploads outputs evidence logs /tmp/Ultralytics \
     && useradd --create-home appuser \
     && chown -R appuser:appuser /app /tmp/Ultralytics
 
