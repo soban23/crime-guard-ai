@@ -1,0 +1,23 @@
+services:
+  crime-guard-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: crime-guard-ai
+
+    ports:
+      - "5000:5000"
+
+    environment:
+      FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:-change-this-before-deployment}
+
+    volumes:
+      - ./uploads:/app/uploads
+      - ./outputs:/app/outputs
+      - ./evidence:/app/evidence
+      - ./models:/app/models:ro
+
+    restart: unless-stopped
+
+    init: true

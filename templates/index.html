@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crime Guard AI | Video Analysis</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: Arial, Helvetica, sans-serif;
+            background: #0b1120;
+            color: #e5e7eb;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            padding: 22px 8%;
+            border-bottom: 1px solid #263247;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .brand {
+            font-size: 22px;
+            font-weight: 700;
+            color: #f8fafc;
+            letter-spacing: 0.5px;
+        }
+
+        .brand span {
+            color: #38bdf8;
+        }
+
+        .status {
+            font-size: 13px;
+            color: #86efac;
+            background: #123027;
+            padding: 8px 13px;
+            border-radius: 20px;
+        }
+
+        main {
+            width: 100%;
+            max-width: 850px;
+            margin: auto;
+            padding: 65px 24px;
+            text-align: center;
+        }
+
+        .eyebrow {
+            color: #38bdf8;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            margin-bottom: 18px;
+        }
+
+        h1 {
+            color: #f8fafc;
+            font-size: clamp(32px, 5vw, 48px);
+            line-height: 1.15;
+            margin-bottom: 20px;
+        }
+
+        .description {
+            color: #94a3b8;
+            font-size: 16px;
+            line-height: 1.7;
+            max-width: 620px;
+            margin: 0 auto 38px;
+        }
+
+        .upload-card {
+            background: #131e31;
+            border: 1px solid #2b3b55;
+            border-radius: 16px;
+            padding: 35px;
+            text-align: left;
+        }
+
+        .upload-area {
+            border: 2px dashed #3b526f;
+            border-radius: 12px;
+            padding: 42px 20px;
+            text-align: center;
+            background: #101a2b;
+            transition: border-color 0.2s;
+        }
+
+        .upload-area:hover {
+            border-color: #38bdf8;
+        }
+
+        .upload-area h2 {
+            color: #f8fafc;
+            font-size: 19px;
+            margin-bottom: 10px;
+        }
+
+        .upload-area p {
+            color: #94a3b8;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+
+        input[type="file"] {
+            display: block;
+            width: 100%;
+            margin-top: 22px;
+            color: #cbd5e1;
+            font-size: 14px;
+        }
+
+        input[type="file"]::file-selector-button {
+            background: #23334b;
+            color: #e2e8f0;
+            border: 1px solid #405574;
+            border-radius: 6px;
+            padding: 10px 14px;
+            margin-right: 12px;
+            cursor: pointer;
+        }
+
+        .submit-button {
+            width: 100%;
+            margin-top: 25px;
+            padding: 15px;
+            border: none;
+            border-radius: 8px;
+            background: #0284c7;
+            color: white;
+            font-size: 15px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .submit-button:hover {
+            background: #0369a1;
+        }
+
+        .submit-button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .flash-messages {
+            margin-bottom: 20px;
+        }
+
+        .flash {
+            padding: 13px 16px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+            font-size: 14px;
+            text-align: left;
+        }
+
+        .flash.error {
+            color: #fecaca;
+            background: #451a1a;
+            border: 1px solid #7f1d1d;
+        }
+
+        .flash.success {
+            color: #bbf7d0;
+            background: #123027;
+            border: 1px solid #166534;
+        }
+
+        .features {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+            margin-top: 30px;
+            text-align: left;
+        }
+
+        .feature {
+            background: #131e31;
+            border: 1px solid #263750;
+            padding: 18px;
+            border-radius: 10px;
+        }
+
+        .feature h3 {
+            color: #e2e8f0;
+            font-size: 14px;
+            margin-bottom: 7px;
+        }
+
+        .feature p {
+            color: #94a3b8;
+            font-size: 12px;
+            line-height: 1.5;
+        }
+
+        footer {
+            padding: 22px;
+            text-align: center;
+            color: #64748b;
+            font-size: 12px;
+            border-top: 1px solid #263247;
+        }
+
+        @media (max-width: 600px) {
+            header {
+                padding: 18px 5%;
+            }
+
+            .upload-card {
+                padding: 20px;
+            }
+
+            .features {
+                grid-template-columns: 1fr;
+            }
+
+            main {
+                padding: 45px 18px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <div class="brand">CRIME GUARD <span>AI</span></div>
+    <div class="status">Application Online</div>
+</header>
+
+<main>
+    <div class="eyebrow">Intelligent Video Surveillance</div>
+
+    <h1>AI-Powered Crime Detection</h1>
+
+    <p class="description">
+        Upload a surveillance video to analyze suspicious activities,
+        detect weapons and vehicles, and generate visual evidence.
+    </p>
+
+    <div class="upload-card">
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="flash {{ category }}">{{ message }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <form action="{{ url_for('upload') }}"
+              method="POST"
+              enctype="multipart/form-data">
+
+            <div class="upload-area">
+                <h2>Select a Surveillance Video</h2>
+                <p>Choose a video file from your device to begin analysis.</p>
+
+                <input
+                    type="file"
+                    name="video"
+                    accept=".mp4,.avi,.mov,.mkv,video/*"
+                    required
+                >
+            </div>
+
+            <button type="submit" class="submit-button">
+                Upload Video
+            </button>
+
+        </form>
+    </div>
+
+    <div class="features">
+        <div class="feature">
+            <h3>Weapon Detection</h3>
+            <p>Identify potential firearm detections in video footage.</p>
+        </div>
+
+        <div class="feature">
+            <h3>Vehicle Analysis</h3>
+            <p>Detect vehicles and identify visible license plates.</p>
+        </div>
+
+        <div class="feature">
+            <h3>Visual Evidence</h3>
+            <p>Generate annotated footage and evidence images.</p>
+        </div>
+    </div>
+</main>
+
+<footer>
+    Crime Guard AI &mdash; Intelligent Video Analysis Platform
+</footer>
+
+</body>
+</html>
