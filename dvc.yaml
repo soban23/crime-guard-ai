@@ -1,0 +1,56 @@
+# Reproducible training pipeline:  dvc repro   (GPU machine/Colab + dataset in data/ required)
+# Visualize without running anything:  dvc dag
+# After a better model: copy training/artifacts/models/gun_detection_best.pt -> models/best.pt, then `dvc add models`.
+stages:
+  prepare:
+    cmd: >-
+      python training/train_gun_detection.py
+      --dataset_root ${data.dataset_root}
+      --output_root ${data.output_root}
+      --frame_skip ${data.frame_skip}
+      --frame_skip_no_gun ${data.frame_skip_no_gun}
+      --train_split ${data.train_split}
+      --prepare
+    deps:
+      - training/train_gun_detection.py
+      - ${data.dataset_root}
+    params:
+      - data
+    outs:
+      - ${data.output_root}
+
+  train:
+    cmd: >-
+      python training/train_gun_detection.py
+      --dataset_root ${data.dataset_root}
+      --output_root ${data.output_root}
+      --model_size ${train.model_size}
+      --epochs ${train.epochs}
+      --img_size ${train.img_size}
+      --batch_size ${train.batch_size}
+      --device ${train.device}
+      --checkpoint_dir ${train.checkpoint_dir}
+      --final_models_dir ${train.final_models_dir}
+      --train
+    deps:
+      - training/train_gun_detection.py
+      - ${data.output_root}
+    params:
+      - train
+    outs:
+      - ${train.final_models_dir}/gun_detection_best.pt
+
+  evaluate:
+    cmd: >-
+      python training/train_gun_detection.py
+      --dataset_root ${data.dataset_root}
+      --output_root ${data.output_root}
+      --final_models_dir ${train.final_models_dir}
+      --metrics_out training/artifacts/metrics.json
+      --val
+    deps:
+      - training/train_gun_detection.py
+      - ${train.final_models_dir}/gun_detection_best.pt
+    metrics:
+      - training/artifacts/metrics.json:
+          cache: false
