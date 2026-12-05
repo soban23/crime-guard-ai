@@ -35,11 +35,12 @@ jobs:
             requirements.txt
             requirements-dev.txt
             training/requirements.txt
+            monitoring/requirements.txt
 
       - name: Install dependencies (CPU torch)
         run: |
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install -r requirements.txt -r requirements-dev.txt -r training/requirements.txt
+          pip install -r requirements.txt -r requirements-dev.txt -r training/requirements.txt -r monitoring/requirements.txt
 
       # Models live in DVC remote storage. With the DAGSHUB_USER / DAGSHUB_TOKEN repo secrets set,
       # they're pulled and the integration tests run; without them, those tests are skipped.

@@ -20,3 +20,9 @@ mlflow:
   experiment: crime-guard-gun-detection
   registered_model_name: crime-guard-gun-detector
   alias: production
+
+# Drift check + retrain trigger (python -m monitoring.drift, python -m monitoring.retrain_trigger)
+monitoring:
+  min_rows: 10                # fewer usable log rows than this: no drift test, no retrain
+  drift_share_threshold: 0.5  # retrain when at least this share of drift features drifted
+  max_error_rate: 0.2         # retrain when more than this share of logged runs failed
