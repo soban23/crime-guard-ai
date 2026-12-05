@@ -211,6 +211,9 @@ def test_predict_returns_503_when_models_missing(client, monkeypatch):
     assert "error" in response.json
     assert "best.pt" in response.json["error"]
 
+    # A missing-model response must not leave an uploaded file behind.
+    assert list(crime_app.UPLOAD_DIR.iterdir()) == []
+
 
 def test_predict_returns_successful_json(client, monkeypatch):
     create_fake_models()
@@ -249,6 +252,12 @@ def test_predict_returns_successful_json(client, monkeypatch):
     assert data["output_video"].startswith("/outputs/")
     assert len(data["evidence"]) == 1
     assert data["evidence"][0].startswith("/evidence/")
+
+    # Verify that an API client can actually fetch returned evidence.
+    evidence_response = client.get(data["evidence"][0])
+
+    assert evidence_response.status_code == 200
+    assert evidence_response.data == b"fake jpg"
 
 
 def test_predict_returns_500_when_pipeline_fails(client, monkeypatch):
