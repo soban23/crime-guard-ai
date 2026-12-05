@@ -1,0 +1,16 @@
+# Hyperparameters for the DVC training pipeline (dvc.yaml). Same values that produced models/best.pt.
+data:
+  dataset_root: data/Gun_Action_Recognition_Dataset
+  output_root: training/artifacts/yolo_dataset
+  frame_skip: 5
+  frame_skip_no_gun: 50
+  train_split: 0.7
+
+train:
+  model_size: yolov8s
+  epochs: 100
+  img_size: 640
+  batch_size: 8
+  device: "0"            # GPU id; "cpu" to force CPU
+  checkpoint_dir: training/artifacts/checkpoints
+  final_models_dir: training/artifacts/models
