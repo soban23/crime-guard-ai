@@ -10,6 +10,7 @@ stages:
       --frame_skip ${data.frame_skip}
       --frame_skip_no_gun ${data.frame_skip_no_gun}
       --train_split ${data.train_split}
+      --seed ${data.seed}
       --prepare
     deps:
       - training/train_gun_detection.py
@@ -50,6 +51,7 @@ stages:
       --val
     deps:
       - training/train_gun_detection.py
+      - ${data.output_root}
       - ${train.final_models_dir}/gun_detection_best.pt
     metrics:
       - training/artifacts/metrics.json:

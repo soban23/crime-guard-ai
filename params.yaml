@@ -5,6 +5,7 @@ data:
   frame_skip: 5
   frame_skip_no_gun: 50
   train_split: 0.7
+  seed: 42               # fixes the train/val video split
 
 train:
   model_size: yolov8s
