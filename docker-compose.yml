@@ -10,14 +10,16 @@ services:
       - "5000:5000"
 
     environment:
-      FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:-change-this-before-deployment}
+      FLASK_SECRET_KEY: ${FLASK_SECRET_KEY:?Set FLASK_SECRET_KEY in .env}
+      DAGSHUB_USER: ${DAGSHUB_USER:-}
+      DAGSHUB_TOKEN: ${DAGSHUB_TOKEN:-}
       PREDICTION_LOG: /app/logs/predictions.jsonl
 
     volumes:
       - ./uploads:/app/uploads
       - ./outputs:/app/outputs
       - ./evidence:/app/evidence
-      - ./models:/app/models:ro
+      - ./models:/app/models
       - ./logs:/app/logs
 
     # Prometheus scrapes app:5000 (monitoring/prometheus.yml)
