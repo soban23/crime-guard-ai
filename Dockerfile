@@ -30,8 +30,10 @@ COPY monitoring/requirements.txt monitoring/requirements.txt
 RUN pip install --no-cache-dir -r monitoring/requirements.txt
 
 RUN pip install --no-cache-dir gunicorn
+RUN pip install --no-cache-dir "dvc[http]>=3.50,<4"
 
 COPY . .
+RUN chmod +x /app/start.sh
 
 RUN mkdir -p uploads outputs evidence logs /tmp/Ultralytics \
     && useradd --create-home appuser \
@@ -44,4 +46,4 @@ EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=5)" || exit 1
 
-CMD ["gunicorn", "-w", "1", "-b", "0.0.0.0:5000", "--timeout", "3600", "app:app"]
+CMD ["./start.sh"]

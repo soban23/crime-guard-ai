@@ -198,3 +198,47 @@ The `register` stage of `dvc.yaml` does the same after training (`dvc repro regi
 | Member 1 | Detection pipeline, models + DVC, tests, project setup | `main.py`, `models.dvc`, `.dvc/`, `.dvcignore`, `requirements*.txt`, `tests/conftest.py`, `tests/test_pipeline.py`, `tests/data/`, `README.md`, `.gitignore`, `.gitattributes` |
 | Member 2 | Web app + Docker | `app.py`, `templates/`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `tests/test_app.py` |
 | Member 3 | Training, MLflow, DVC pipeline, CI | `training/`, `dvc.yaml`, `params.yaml`, `.github/workflows/ci.yml`, `pyproject.toml`, `tests/test_training.py` |
+
+## Cloud Deployment — AWS EC2
+
+Crime Guard AI is being deployed as a Dockerized Flask application on an AWS EC2 Ubuntu instance.
+
+### Architecture
+
+- **Cloud provider:** Amazon Web Services (AWS)
+- **Compute:** Amazon EC2
+- **Operating system:** Ubuntu Server 24.04 LTS
+- **Containerization:** Docker and Docker Compose
+- **Application server:** Gunicorn
+- **API:** Flask
+- **Model storage:** DagsHub DVC remote
+
+### Deployment Configuration
+
+The application runs inside a Docker container. At startup, `start.sh` checks whether all four YOLO model files are available. If they are missing, it downloads them from the configured DagsHub DVC remote using credentials supplied through environment variables.
+
+Configure these environment variables on the EC2 host:
+
+- `DAGSHUB_USER` — DagsHub username
+- `DAGSHUB_TOKEN` — DagsHub access token
+- `FLASK_SECRET_KEY` — Secret key used by Flask
+
+Do not commit credentials or secret values to GitHub.
+
+### API Endpoints
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/health` | GET | Application and model availability |
+| `/predict` | POST | Upload a video for threat detection |
+| `/metrics` | GET | Prometheus application metrics |
+
+The API listens on port `5000` inside the container.
+
+### Monitoring
+
+Prometheus and Grafana are available through the project's Docker Compose monitoring stack. The application exposes metrics for HTTP requests, latency, video processing, and detection events.
+
+### Deployment Status
+
+The public API endpoint and deployment screenshots will be added after cloud deployment verification.

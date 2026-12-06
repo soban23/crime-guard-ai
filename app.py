@@ -263,11 +263,13 @@ def execute_pipeline(input_path):
 
 
 @app.route("/", methods=["GET"])
+@track_request("index")
 def index():
     return render_template("index.html")
 
 
 @app.route("/upload", methods=["POST"])
+@track_request("upload")
 def upload():
     """Validate and save a video for the browser workflow."""
 
@@ -347,6 +349,7 @@ def predict():
 
 
 @app.route("/process", methods=["GET"])
+@track_request("process")
 def process():
     """Show the processing screen for the uploaded video."""
 
@@ -413,6 +416,7 @@ def run():
 
 
 @app.route("/results", methods=["GET"])
+@track_request("results")
 def results():
     """Display real pipeline statistics, annotated video, and evidence."""
 
@@ -462,6 +466,7 @@ def results():
 
 
 @app.route("/outputs/<path:filename>", methods=["GET"])
+@track_request("output_file")
 def output_file(filename):
     """Serve generated output video for browser playback."""
 
@@ -473,6 +478,7 @@ def output_file(filename):
 
 
 @app.route("/evidence/<run_id>/<path:filename>", methods=["GET"])
+@track_request("evidence_file")
 def evidence_file(run_id, filename):
     """Serve evidence belonging to a valid analysis run."""
 
@@ -496,6 +502,7 @@ def evidence_file(run_id, filename):
 
 
 @app.route("/download/<path:filename>", methods=["GET"])
+@track_request("download")
 def download(filename):
     """Download a generated output file."""
 
@@ -507,6 +514,7 @@ def download(filename):
 
 
 @app.route("/exit", methods=["POST"])
+@track_request("exit")
 def exit_app():
     """Clear runtime files and reset the current session."""
 
@@ -527,6 +535,7 @@ def exit_app():
 
 
 @app.route("/health", methods=["GET"])
+@track_request("health")
 def health():
     """
     Return healthy only when all required model files are available.
