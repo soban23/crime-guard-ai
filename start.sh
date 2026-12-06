@@ -24,6 +24,10 @@ done
 if [ "$MODELS_MISSING" -eq 1 ]; then
     if [ -n "${DAGSHUB_USER:-}" ] && [ -n "${DAGSHUB_TOKEN:-}" ]; then
         echo "Models missing. Downloading from DagsHub..."
+        if ! git -C /app rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            echo "Initializing Git repository for DVC..."
+            git -C /app init -q
+        fi
 
         dvc remote modify origin --local auth basic
         dvc remote modify origin --local user "$DAGSHUB_USER"
